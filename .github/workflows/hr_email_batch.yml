@@ -1,0 +1,69 @@
+name: HR Email Batch
+
+on:
+  schedule:
+    # Irregular IST times converted to UTC (IST = UTC+5:30)
+    - cron: "7 4 * * *"    # 09:37 IST
+    - cron: "23 7 * * *"   # 12:53 IST
+    - cron: "48 9 * * *"   # 15:18 IST
+    - cron: "11 13 * * *"  # 18:41 IST
+    - cron: "37 15 * * *"  # 21:07 IST
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: "Emails to send this run (0 = random 15-35)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: write
+
+jobs:
+  send-batch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Pick batch size
+        id: batch
+        run: |
+          INPUT="${{ github.event.inputs.batch_size }}"
+          if [ -n "$INPUT" ] && [ "$INPUT" != "0" ]; then
+            echo "size=$INPUT" >> "$GITHUB_OUTPUT"
+          else
+            SIZE=$((15 + RANDOM % 21))
+            echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Send emails
+        env:
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: |
+          python send_hr_emails.py \
+            --csv "Collated_emails - Sheet1.csv" \
+            --from-email "$GMAIL_ADDRESS" \
+            --send-all \
+            --max "${{ steps.batch.outputs.size }}" \
+            --shuffle \
+            --random-delay "4-15" \
+            --progress-file sent_progress.json \
+            --log-file send_log.csv
+
+      - name: Save progress to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add send_log.csv sent_progress.json
+          if git diff --staged --quiet; then
+            echo "No progress changes to commit."
+          else
+            git commit -m "Update email campaign progress [skip ci]"
+            git push
+          fi
